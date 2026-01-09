@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YT2MP3 - Premium Extraction</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+</head>
+
+<body>
+    <div id="app">
+        <header>
+            <div class="logo">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path
+                        d="M12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12C22 6.48 17.52 2 12 2ZM10 16.5V7.5L16 12L10 16.5Z"
+                        fill="url(#grad1)" />
+                    <defs>
+                        <linearGradient id="grad1" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                            <stop stop-color="#FF0000" />
+                            <stop offset="1" stop-color="#FF4D4D" />
+                        </linearGradient>
+                    </defs>
+                </svg>
+                <h1>YT2MP3</h1>
+            </div>
+            <p>High-fidelity YouTube audio extraction.</p>
+        </header>
+
+        <main>
+            <div class="converter-card">
+                <div class="input-group">
+                    <label for="video-url">YouTube Video URL</label>
+                    <input type="text" id="video-url" placeholder="https://www.youtube.com/watch?v=..."
+                        autocomplete="off">
+                </div>
+
+                <div id="video-preview" class="preview-card hidden">
+                    <img id="preview-thumb" src="" alt="Thumbnail">
+                    <div class="preview-info">
+                        <h3 id="preview-title"></h3>
+                        <p id="preview-uploader"></p>
+                    </div>
+                </div>
+
+                <div class="settings-group">
+                    <div class="input-group">
+                        <label for="quality">Audio Quality</label>
+                        <select id="quality">
+                            <option value="320">320 kbps (Extreme High)</option>
+                            <option value="256">256 kbps (High)</option>
+                            <option value="192" selected>192 kbps (Standard)</option>
+                            <option value="128">128 kbps (Mobile)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button id="extract-btn" class="primary-btn">
+                    <span>Extract Audio</span>
+                    <div class="btn-glow"></div>
+                </button>
+
+                <div id="progress-container" class="hidden">
+                    <div class="progress-info">
+                        <span id="progress-status">Initializing...</span>
+                        <span id="progress-percentage">0%</span>
+                    </div>
+                    <div class="progress-bar-bg">
+                        <div id="progress-bar-fill"></div>
+                    </div>
+                    <div id="progress-metrics" class="metrics">
+                        <span id="progress-speed"></span>
+                        <span id="progress-eta"></span>
+                    </div>
+                    <button id="cancel-btn" class="secondary-btn">Cancel</button>
+                </div>
+
+                <div id="result-container" class="hidden">
+                    <p id="result-title"></p>
+                    <a id="download-link" class="download-btn">Download MP3</a>
+                </div>
+
+                <div id="error-message" class="error-box hidden"></div>
+            </div>
+        </main>
+
+        <footer>
+            <p>&copy; 2026 YT2MP3. For personal use only.</p>
+        </footer>
+    </div>
+    <script type="module" src="/main.js"></script>
+</body>
+
+</html>
