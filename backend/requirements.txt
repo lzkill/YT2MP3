@@ -1,6 +1,8 @@
 fastapi
 uvicorn
-yt-dlp
+# Versões anteriores a 2025 falham no YouTube com "No video formats found"
+# e HTTP 403. Mantenha atualizado: o YouTube muda a extração com frequência.
+yt-dlp>=2026.7.4
 sse-starlette
 python-multipart
 python-dotenv

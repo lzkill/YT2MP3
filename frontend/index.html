@@ -35,8 +35,8 @@
         <main>
             <div class="converter-card">
                 <div class="input-group">
-                    <label for="video-url">YouTube Video URL</label>
-                    <input type="text" id="video-url" placeholder="https://www.youtube.com/watch?v=..."
+                    <label for="video-url">YouTube / YouTube Music URL</label>
+                    <input type="text" id="video-url" placeholder="Video, playlist or album URL"
                         autocomplete="off">
                 </div>
 
@@ -45,7 +45,27 @@
                     <div class="preview-info">
                         <h3 id="preview-title"></h3>
                         <p id="preview-uploader"></p>
+                        <span id="preview-badge" class="badge hidden"></span>
                     </div>
+                </div>
+
+                <div id="mode-group" class="input-group hidden">
+                    <label>What to download</label>
+                    <div class="mode-options">
+                        <label class="mode-option">
+                            <input type="radio" name="mode" value="playlist" checked>
+                            <span>Full playlist / album</span>
+                        </label>
+                        <label class="mode-option" id="mode-single-label">
+                            <input type="radio" name="mode" value="single">
+                            <span>Just this track</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div id="track-list" class="track-list hidden">
+                    <p id="track-list-title" class="track-list-title">Tracks</p>
+                    <ul id="track-list-items"></ul>
                 </div>
 
                 <div class="settings-group">
@@ -61,7 +81,7 @@
                 </div>
 
                 <button id="extract-btn" class="primary-btn">
-                    <span>Extract Audio</span>
+                    <span id="extract-btn-label">Extract Audio</span>
                     <div class="btn-glow"></div>
                 </button>
 
@@ -73,6 +93,7 @@
                     <div class="progress-bar-bg">
                         <div id="progress-bar-fill"></div>
                     </div>
+                    <p id="progress-track" class="progress-track hidden"></p>
                     <div id="progress-metrics" class="metrics">
                         <span id="progress-speed"></span>
                         <span id="progress-eta"></span>
@@ -82,6 +103,7 @@
 
                 <div id="result-container" class="hidden">
                     <p id="result-title"></p>
+                    <p id="result-summary" class="result-summary hidden"></p>
                     <a id="download-link" class="download-btn">Download MP3</a>
                 </div>
 

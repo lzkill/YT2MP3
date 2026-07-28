@@ -146,6 +146,157 @@ select:focus {
     color: var(--text-dim);
 }
 
+.badge {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgba(61, 90, 254, 0.15);
+    border: 1px solid rgba(61, 90, 254, 0.4);
+    color: #8c9eff;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+}
+
+/* Mode selector */
+.mode-options {
+    display: flex;
+    gap: 10px;
+}
+
+.mode-option {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.03);
+    cursor: pointer;
+    font-size: 0.85rem;
+    transition: all 0.2s ease;
+}
+
+.mode-option:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.mode-option input {
+    accent-color: var(--primary);
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.mode-option:has(input:checked) {
+    border-color: var(--primary);
+    background: rgba(255, 0, 0, 0.08);
+}
+
+/* Track list */
+.track-list {
+    margin-bottom: 24px;
+    text-align: left;
+}
+
+.track-list-title {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-dim);
+    margin-bottom: 8px;
+}
+
+.track-list ul {
+    list-style: none;
+    max-height: 260px;
+    overflow-y: auto;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.track-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    font-size: 0.85rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.track-item:last-child {
+    border-bottom: none;
+}
+
+.track-icon {
+    flex-shrink: 0;
+    width: 16px;
+    text-align: center;
+    color: var(--text-dim);
+}
+
+.track-num {
+    flex-shrink: 0;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8rem;
+}
+
+.track-name {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.track-meta {
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+}
+
+.track-download {
+    flex-shrink: 0;
+    color: var(--success);
+    text-decoration: none;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(0, 230, 118, 0.3);
+    transition: all 0.2s ease;
+}
+
+.track-download:hover {
+    background: rgba(0, 230, 118, 0.12);
+}
+
+.track-completed .track-icon {
+    color: var(--success);
+}
+
+.track-failed .track-icon,
+.track-failed .track-name {
+    color: var(--error);
+}
+
+.track-downloading .track-icon,
+.track-converting .track-icon {
+    color: var(--primary-light);
+    animation: pulse 1.5s infinite ease-in-out;
+}
+
+.track-current {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.track-current .track-name {
+    font-weight: 600;
+}
+
 .primary-btn {
     width: 100%;
     padding: 18px;
@@ -233,6 +384,16 @@ select:focus {
     border-radius: 4px;
 }
 
+.progress-track {
+    margin-top: 8px;
+    font-size: 0.82rem;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: left;
+}
+
 .metrics {
     display: flex;
     gap: 15px;
@@ -248,8 +409,14 @@ select:focus {
 
 #result-title {
     font-weight: 600;
+    margin-bottom: 8px;
+    word-break: break-word;
+}
+
+.result-summary {
+    font-size: 0.85rem;
+    color: var(--text-dim);
     margin-bottom: 16px;
-    word-break: break-all;
 }
 
 .download-btn {
