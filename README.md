@@ -34,6 +34,19 @@ A aplicação identifica o tipo automaticamente e mostra um preview com a contag
 
 Ao final, um álbum gera um ZIP com todas as faixas nomeadas como `01 - Título.mp3`, além de links individuais por faixa.
 
+### Nome do arquivo ZIP
+
+Quando é possível identificar o artista, o ZIP recebe o nome `Artista - Álbum.zip`
+(ex.: `Daft Punk - Discovery.zip`). O artista é deduzido do canal das faixas, e só
+é usado quando a lista é realmente um lançamento — álbuns do YouTube Music
+(`OLAK5uy_...`) ou faixas vindas de canais automáticos `- Topic`. Uma playlist
+montada por um usuário mantém apenas o próprio título, já que ali o canal que
+subiu os vídeos não é o artista. Sufixos como `- Topic` e `VEVO` são removidos, e
+o prefixo `Album - ` que o YouTube Music adiciona a alguns títulos também.
+
+A tag ID3 `album` continua guardando só o nome do álbum, sem o artista, para não
+atrapalhar a organização em players de música.
+
 ## 🛠️ Tecnologias
 
 - **Backend**: FastAPI (Python), yt-dlp, ffmpeg.

@@ -7,6 +7,7 @@ import signal
 import shutil
 import asyncio
 import zipfile
+from collections import Counter
 from typing import Dict, Optional
 from urllib.parse import urlparse, parse_qs
 
@@ -67,19 +68,90 @@ def sanitize(name: str) -> str:
     return cleaned[:120] or "audio"
 
 
+def clean_artist(name: str) -> str:
+    """Strip YouTube's auto-generated channel suffixes from an artist name.
+
+    Album tracks usually come from an auto-generated "<Artist> - Topic"
+    channel; "VEVO" shows up on label-run channels. Neither belongs in a
+    filename the user sees.
+    """
+    name = re.sub(r"\s*-\s*Topic$", "", (name or "").strip())
+    name = re.sub(r"VEVO$", "", name).strip()
+    return name
+
+
+def playlist_artist(info: dict) -> Optional[str]:
+    """Best guess at the artist behind a playlist, from its entries.
+
+    A playlist's own metadata carries no uploader (YouTube leaves `channel`
+    and `uploader` null on OLAK5uy album playlists), so the only signal is
+    the tracks themselves.
+
+    Consensus alone is not enough: a fan-curated playlist whose videos all
+    come from one channel would get named after that uploader, who is not the
+    artist. So we also require evidence that this really is a release —
+    either YouTube's auto-generated album ID, or auto-generated "- Topic"
+    artist channels.
+    """
+    entries = [e for e in (info.get("entries") or []) if e]
+    if not entries:
+        return None
+
+    raw = [(e.get("channel") or e.get("uploader") or "").strip() for e in entries]
+    names = [clean_artist(n) for n in raw if n]
+    if not names:
+        return None
+
+    top, count = Counter(names).most_common(1)[0]
+    # Two thirds is loose enough for an album with one guest-artist track,
+    # tight enough to reject a genuinely mixed playlist.
+    if count < len(entries) * 2 / 3:
+        return None
+
+    # YouTube mints OLAK5uy_ ids for real releases; RDCLAK5uy_ for auto mixes.
+    is_album_id = str(info.get("id") or "").startswith(("OLAK5uy_", "RDCLAK5uy_"))
+    topic_channels = sum(1 for n in raw if n.endswith("- Topic"))
+    if is_album_id or topic_channels >= len(entries) * 2 / 3:
+        return top
+    return None
+
+
+def display_title(info: dict) -> str:
+    """Build the user-facing name: "Artist - Album" when we can identify both.
+
+    YouTube Music also prefixes some album playlists with a literal "Album - ",
+    which reads as noise once the real artist is in front of it.
+    """
+    title = (info.get("title") or "").strip()
+    title = re.sub(r"^Album\s+-\s+", "", title).strip()
+    if not title:
+        return "audio"
+
+    artist = playlist_artist(info)
+    if not artist:
+        return title
+    # Don't build "Artist - Artist - Album" out of an already-qualified title.
+    if re.match(rf"^{re.escape(artist)}\s*[-–]\s*", title, re.IGNORECASE):
+        return title
+    return f"{artist} - {title}"
+
+
 # --- Metadata ---------------------------------------------------------------
 
-def extract_flat(url: str) -> dict:
+def extract_flat(url: str, noplaylist: bool = False) -> dict:
     """Extract without descending into every video of a playlist.
 
     `in_playlist` keeps playlist entries as stubs, which turns a 50-track album
-    from minutes of extraction into a single request.
+    from minutes of extraction into a single request. `noplaylist` mirrors the
+    download's `--no-playlist`, so a watch?v=..&list=.. URL probed for a single
+    track reports that track instead of the album around it.
     """
     opts = {
         "quiet": True,
         "no_warnings": True,
         "extract_flat": "in_playlist",
         "skip_download": True,
+        "noplaylist": noplaylist,
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         return ydl.extract_info(url, download=False)
@@ -135,8 +207,9 @@ async def get_metadata(request: Request):
         total = info.get("playlist_count") or len(tracks)
         return {
             "kind": "playlist",
-            "title": info.get("title"),
-            "uploader": info.get("uploader") or info.get("channel"),
+            # Same name the ZIP will carry, so the preview matches the download.
+            "title": display_title(info),
+            "uploader": playlist_artist(info) or info.get("uploader") or info.get("channel"),
             "thumbnail": entry_thumbnail(entries[0]) if entries else None,
             "track_count": total,
             "tracks": tracks[:MAX_PLAYLIST_ITEMS],
@@ -256,13 +329,17 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
     total_tracks = 1
     try:
         loop = asyncio.get_event_loop()
-        info = await loop.run_in_executor(None, extract_flat, url)
-        title = info.get("title") or title
+        # Probe the same scope we are about to download, or a single track taken
+        # from a watch?v=..&list=.. URL would be named after the whole album.
+        info = await loop.run_in_executor(None, extract_flat, url, not is_playlist)
         if is_playlist:
+            title = display_title(info)
             total_tracks = min(
                 info.get("playlist_count") or len(info.get("entries") or []) or 1,
                 MAX_PLAYLIST_ITEMS,
             )
+        else:
+            title = info.get("title") or title
     except Exception as e:
         set_progress(task_id, status="error", message=f"Failed to get info: {e}")
         return
