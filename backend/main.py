@@ -6,10 +6,8 @@ import uuid
 import signal
 import shutil
 import asyncio
-import zipfile
 from collections import Counter
 from typing import Dict, Optional
-from urllib.parse import urlparse, parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -26,6 +24,13 @@ app = FastAPI(title="YouTube to MP3 API")
 # Storage for progress and active tasks
 progress_data: Dict[str, dict] = {}
 active_processes: Dict[str, asyncio.subprocess.Process] = {}
+
+# The download queue, in insertion order. One item is processed at a time by
+# `queue_worker`; adding or removing other items never touches the running one.
+queue_items: Dict[str, dict] = {}
+# Signals the worker that a new item may be waiting, so it can idle on an
+# event instead of polling.
+queue_wakeup = asyncio.Event()
 
 app.add_middleware(
     CORSMiddleware,
@@ -138,136 +143,47 @@ def display_title(info: dict) -> str:
 
 # --- Metadata ---------------------------------------------------------------
 
-def extract_flat(url: str, noplaylist: bool = False) -> dict:
+def extract_flat(url: str) -> dict:
     """Extract without descending into every video of a playlist.
 
     `in_playlist` keeps playlist entries as stubs, which turns a 50-track album
-    from minutes of extraction into a single request. `noplaylist` mirrors the
-    download's `--no-playlist`, so a watch?v=..&list=.. URL probed for a single
-    track reports that track instead of the album around it.
+    from minutes of extraction into a single request.
     """
     opts = {
         "quiet": True,
         "no_warnings": True,
         "extract_flat": "in_playlist",
         "skip_download": True,
-        "noplaylist": noplaylist,
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         return ydl.extract_info(url, download=False)
 
 
-def entry_thumbnail(entry: dict) -> Optional[str]:
-    if entry.get("thumbnail"):
-        return entry["thumbnail"]
-    thumbs = entry.get("thumbnails") or []
-    return thumbs[-1].get("url") if thumbs else None
-
-
-def points_at_one_video(url: str) -> bool:
-    """True for watch?v=..&list=.., which can be read as a track or a playlist.
-
-    A bare /playlist?list=.. also carries `list`, but names no single video,
-    so offering "just this track" there would have nothing to download.
-    """
-    try:
-        query = parse_qs(urlparse(url).query)
-        return bool(query.get("v") and query.get("list"))
-    except Exception:
-        return False
-
-
-@app.post("/metadata")
-async def get_metadata(request: Request):
-    data = await request.json()
-    url = data.get("url")
-    if not url:
-        raise HTTPException(status_code=400, detail="URL is required")
-
-    try:
-        loop = asyncio.get_event_loop()
-        info = await loop.run_in_executor(None, extract_flat, url)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    if info is None:
-        raise HTTPException(status_code=400, detail="Could not read this URL")
-
-    if info.get("_type") == "playlist":
-        entries = [e for e in (info.get("entries") or []) if e]
-        tracks = [
-            {
-                "index": i + 1,
-                "title": e.get("title") or f"Track {i + 1}",
-                "duration": e.get("duration"),
-                "uploader": e.get("uploader") or e.get("channel"),
-            }
-            for i, e in enumerate(entries)
-        ]
-        total = info.get("playlist_count") or len(tracks)
-        return {
-            "kind": "playlist",
-            # Same name the ZIP will carry, so the preview matches the download.
-            "title": display_title(info),
-            "uploader": playlist_artist(info) or info.get("uploader") or info.get("channel"),
-            "thumbnail": entry_thumbnail(entries[0]) if entries else None,
-            "track_count": total,
-            "tracks": tracks[:MAX_PLAYLIST_ITEMS],
-            "truncated": total > MAX_PLAYLIST_ITEMS,
-            "max_items": MAX_PLAYLIST_ITEMS,
-            # A watch?v=..&list=.. URL can be taken either way, so let the user pick.
-            "single_available": points_at_one_video(url),
-        }
-
-    return {
-        "kind": "single",
-        "title": info.get("title"),
-        "thumbnail": info.get("thumbnail"),
-        "description": (info.get("description") or "")[:200],
-        "duration": info.get("duration"),
-        "uploader": info.get("uploader"),
-    }
-
-
 # --- Extraction -------------------------------------------------------------
 
-@app.post("/extract")
-async def start_extraction(request: Request):
-    data = await request.json()
-    url = data.get("url")
-    quality = str(data.get("quality", "192"))
-    # "playlist" downloads every track; anything else downloads the single video.
-    mode = data.get("mode", "single")
+def stop_task(task_id: str, message: str = "Extraction cancelled by user") -> Optional[str]:
+    """Cancel a running or pending task. Returns None if there was nothing to stop.
 
-    if not url:
-        raise HTTPException(status_code=400, detail="URL is required")
-    if not re.fullmatch(r"\d{2,3}", quality):
-        raise HTTPException(status_code=400, detail="Invalid quality")
-
-    task_id = str(uuid.uuid4())
-    set_progress(task_id, status="starting", progress="0", kind=mode)
-    asyncio.create_task(run_yt_dlp(task_id, url, quality, mode))
-    return {"task_id": task_id}
-
-
-@app.post("/cancel/{task_id}")
-async def cancel_extraction(task_id: str):
+    Marking the task cancelled before killing matters: `run_yt_dlp` checks
+    `is_cancelled` after the process exits and uses it to skip finalize and
+    delete the partial download.
+    """
     process = active_processes.get(task_id)
     if process:
         try:
+            set_progress(task_id, status="cancelled", message=message)
             # Kill the whole process group (yt-dlp + ffmpeg children)
             os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-            set_progress(task_id, status="cancelled", message="Extraction cancelled by user")
-            return {"status": "cancelling"}
+            return "cancelling"
         except Exception as e:
             print(f"Error killing process group: {e}")
 
     if task_id in progress_data and progress_data[task_id]["status"] not in ("completed", "error"):
-        set_progress(task_id, status="cancelled", message="Task cancelled")
+        set_progress(task_id, status="cancelled", message=message)
         shutil.rmtree(task_dir(task_id), ignore_errors=True)
-        return {"status": "cancelled"}
+        return "cancelled"
 
-    raise HTTPException(status_code=404, detail="Task not found or already finished")
+    return None
 
 
 def build_command(task_id: str, url: str, quality: str, is_playlist: bool) -> list:
@@ -290,7 +206,7 @@ def build_command(task_id: str, url: str, quality: str, is_playlist: bool) -> li
             "|%(progress._percent_str)s|%(progress._speed_str)s"
             "|%(progress._eta_str)s|%(info.title)s"
         ),
-        # Record every finished file so we know what to zip / serve.
+        # Record every finished file so we know what to serve.
         "--print-to-file", "after_move:%(filepath)s", manifest,
         "--format", "bestaudio/best",
         "--extract-audio",
@@ -319,19 +235,21 @@ def build_command(task_id: str, url: str, quality: str, is_playlist: bool) -> li
     return cmd
 
 
-async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
-    is_playlist = mode == "playlist"
+async def run_yt_dlp(task_id: str, url: str, quality: str):
+    is_playlist = False
     out_dir = task_dir(task_id)
     os.makedirs(out_dir, exist_ok=True)
 
     # Cheap flat probe for the title / track count shown while downloading.
+    # It also decides playlist vs single: queued items arrive as bare URLs,
+    # with nobody around to classify them.
     title = "audio"
     total_tracks = 1
     try:
         loop = asyncio.get_event_loop()
-        # Probe the same scope we are about to download, or a single track taken
-        # from a watch?v=..&list=.. URL would be named after the whole album.
-        info = await loop.run_in_executor(None, extract_flat, url, not is_playlist)
+        info = await loop.run_in_executor(None, extract_flat, url)
+        is_playlist = info.get("_type") == "playlist"
+        set_progress(task_id, kind="playlist" if is_playlist else "single")
         if is_playlist:
             title = display_title(info)
             total_tracks = min(
@@ -352,10 +270,9 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
         task_id,
         status="downloading",
         title=title,
-        kind=mode,
+        kind="playlist" if is_playlist else "single",
         total_tracks=total_tracks,
         completed_tracks=0,
-        tracks=[],
         progress="0",
     )
 
@@ -378,7 +295,7 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
         entry = tracks.setdefault(index, {"index": index, "status": "pending", "progress": "0"})
         entry.update(fields)
 
-    def publish(speed="", eta="", track_title=""):
+    def publish(speed="", eta=""):
         done = sum(1 for t in tracks.values() if t["status"] == "completed")
         current = tracks.get(current_index, {})
         fraction = 0.0
@@ -397,8 +314,6 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
             current_track=current_index,
             total_tracks=total_tracks,
             completed_tracks=done,
-            track_title=track_title or current.get("title", ""),
-            tracks=[tracks[k] for k in sorted(tracks)],
         )
 
     try:
@@ -418,7 +333,7 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
 
             match = prog_re.match(line_str)
             if match:
-                idx, n_entries, percent, speed, eta, track_title = match.groups()
+                idx, n_entries, percent, speed, eta, _title = match.groups()
                 parsed_idx = num(idx)
                 if parsed_idx:
                     current_index = parsed_idx
@@ -430,9 +345,8 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
                     current_index,
                     status="downloading",
                     progress=pct if pct and pct != "NA" else "0",
-                    title=track_title if track_title != "NA" else "",
                 )
-                publish(speed.strip(), eta.strip(), track_title)
+                publish(speed.strip(), eta.strip())
                 continue
 
             item_match = item_re.search(line_str)
@@ -455,11 +369,13 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
                     task_id,
                     status="processing" if not is_playlist else "downloading",
                     message="Converting to MP3...",
-                    tracks=[tracks[k] for k in sorted(tracks)],
                 )
                 continue
 
-            if line_str.startswith("[download] Deleting original file"):
+            # yt-dlp emits this bare in current versions and prefixed with
+            # "[download] " in older ones; match both or a track never gets
+            # marked done and the overall percentage freezes on track 1.
+            if line_str.startswith(("Deleting original file", "[download] Deleting original file")):
                 mark(current_index, status="completed", progress="100")
                 publish()
                 continue
@@ -475,7 +391,7 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
             shutil.rmtree(out_dir, ignore_errors=True)
             return
 
-        await finalize(task_id, out_dir, title, is_playlist, tracks, total_tracks, failures)
+        await finalize(task_id, out_dir, title, is_playlist, total_tracks, failures)
 
     except Exception as e:
         if not is_cancelled(task_id):
@@ -484,8 +400,13 @@ async def run_yt_dlp(task_id: str, url: str, quality: str, mode: str):
         active_processes.pop(task_id, None)
 
 
-async def finalize(task_id, out_dir, title, is_playlist, tracks, total_tracks, failures):
-    """Read the manifest, mark real results, and package the output."""
+async def finalize(task_id, out_dir, title, is_playlist, total_tracks, failures):
+    """Read the manifest and publish what actually landed on disk.
+
+    The manifest is the source of truth: the progress lines say what yt-dlp
+    attempted, this says what survived. The browser then writes these files
+    into the folder the user picked, so nothing is packaged here.
+    """
     manifest_path = os.path.join(out_dir, "manifest.txt")
     files = []
     if os.path.exists(manifest_path):
@@ -499,43 +420,21 @@ async def finalize(task_id, out_dir, title, is_playlist, tracks, total_tracks, f
         set_progress(task_id, status="error", message=detail)
         return
 
-    # The manifest is the source of truth for what actually landed on disk.
-    for position, path in enumerate(files, start=1):
-        entry = tracks.setdefault(position, {"index": position})
-        entry.update(
-            status="completed",
-            progress="100",
-            title=entry.get("title") or os.path.splitext(os.path.basename(path))[0],
-            file=os.path.basename(path),
-        )
-    for index, entry in tracks.items():
-        if entry.get("status") not in ("completed", "failed"):
-            entry["status"] = "failed"
-
-    track_list = [tracks[k] for k in sorted(tracks)]
     completed = len(files)
 
     if is_playlist:
-        zip_name = f"{sanitize(title)}.zip"
-        zip_path = os.path.join(out_dir, zip_name)
-        loop = asyncio.get_event_loop()
-        # Written to disk (not streamed) so the response keeps Content-Length,
-        # which browsers need for progress display and resumable downloads.
-        await loop.run_in_executor(None, write_zip, zip_path, files)
         set_progress(
             task_id,
             status="completed",
             progress="100",
             kind="playlist",
             title=title,
-            filename=zip_path,
-            zip_name=zip_name,
+            # An album gets its own folder, named the way the ZIP used to be.
+            folder=sanitize(title),
             files=files,
-            tracks=track_list,
             completed_tracks=completed,
             total_tracks=max(total_tracks, completed),
             failed_tracks=max(0, max(total_tracks, completed) - completed),
-            errors=failures[:5],
         )
     else:
         set_progress(
@@ -544,81 +443,241 @@ async def finalize(task_id, out_dir, title, is_playlist, tracks, total_tracks, f
             progress="100",
             kind="single",
             title=title,
-            filename=files[0],
+            # A lone video lands directly in the destination folder.
+            folder=None,
             files=files,
-            tracks=track_list,
             completed_tracks=1,
             total_tracks=1,
         )
 
 
-def write_zip(zip_path: str, files: list):
-    # MP3 is already compressed; storing avoids burning CPU for ~no gain.
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
-        for path in files:
-            zf.write(path, arcname=os.path.basename(path))
+# --- Queue ------------------------------------------------------------------
+
+def queue_view(item: dict) -> dict:
+    """Public shape of a queue item, merged with its task's live progress."""
+    view = {
+        "id": item["id"],
+        "url": item["url"],
+        "quality": item["quality"],
+        "status": item["status"],
+        "title": item.get("title") or item["url"],
+        "added_at": item["added_at"],
+        "task_id": item.get("task_id"),
+        "message": item.get("message"),
+    }
+
+    task = progress_data.get(item.get("task_id") or "")
+    if task:
+        view["title"] = task.get("title") or view["title"]
+        view["kind"] = task.get("kind")
+        view["progress"] = task.get("progress", "0")
+        view["current_track"] = task.get("current_track")
+        view["total_tracks"] = task.get("total_tracks")
+        view["completed_tracks"] = task.get("completed_tracks")
+        view["failed_tracks"] = task.get("failed_tracks")
+        view["speed"] = task.get("speed")
+        view["eta"] = task.get("eta")
+        # Only a finished task has a file to offer.
+        view["downloadable"] = task.get("status") == "completed"
+    return view
 
 
-# --- Progress & download ----------------------------------------------------
+def queue_snapshot() -> dict:
+    items = [queue_view(queue_items[k]) for k in queue_items]
+    return {
+        "items": items,
+        "active": sum(1 for i in items if i["status"] == "processing"),
+        "pending": sum(1 for i in items if i["status"] == "queued"),
+    }
 
-@app.get("/progress/{task_id}")
-async def get_progress(task_id: str, request: Request):
+
+@app.post("/queue")
+async def add_to_queue(request: Request):
+    data = await request.json()
+    url = (data.get("url") or "").strip()
+    quality = str(data.get("quality", "192"))
+
+    if not url:
+        raise HTTPException(status_code=400, detail="URL is required")
+    if not re.fullmatch(r"\d{2,3}", quality):
+        raise HTTPException(status_code=400, detail="Invalid quality")
+
+    # Re-adding a URL that is still queued or running would download it twice.
+    for item in queue_items.values():
+        if item["url"] == url and item["status"] in ("queued", "processing"):
+            raise HTTPException(status_code=409, detail="This URL is already in the queue")
+
+    item_id = str(uuid.uuid4())
+    queue_items[item_id] = {
+        "id": item_id,
+        "url": url,
+        "quality": quality,
+        "status": "queued",
+        "title": None,
+        "task_id": None,
+        "message": None,
+        "added_at": time.time(),
+    }
+
+    # Fetch the real title in the background: probing inline would block the
+    # response for as long as YouTube takes to answer.
+    asyncio.create_task(resolve_title(item_id, url))
+    queue_wakeup.set()
+    return queue_view(queue_items[item_id])
+
+
+async def resolve_title(item_id: str, url: str):
+    """Fill in a queued item's title so the list is readable before it runs."""
+    try:
+        loop = asyncio.get_event_loop()
+        info = await loop.run_in_executor(None, extract_flat, url)
+    except Exception:
+        return
+    item = queue_items.get(item_id)
+    # The item may have been removed, or already started and set its own title.
+    if not item or item["title"]:
+        return
+    if info.get("_type") == "playlist":
+        item["title"] = display_title(info)
+    else:
+        item["title"] = info.get("title")
+
+
+@app.delete("/queue/{item_id}")
+async def remove_from_queue(item_id: str):
+    item = queue_items.get(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    running = item["status"] == "processing" and item.get("task_id")
+    queue_items.pop(item_id, None)
+
+    # Removing the item being processed cancels it; removing any other item
+    # only edits the list, so the running download is never disturbed.
+    if running:
+        # Cleanup is left to run_yt_dlp: it is parked on the subprocess and
+        # only notices the cancellation once the kill lands. Dropping the
+        # progress entry here would make its `is_cancelled` check read False
+        # and finalize a ZIP for an item the user just removed.
+        stop_task(item["task_id"], message="Removed from queue")
+    elif item.get("task_id"):
+        shutil.rmtree(task_dir(item["task_id"]), ignore_errors=True)
+        progress_data.pop(item["task_id"], None)
+    return {"status": "removed"}
+
+
+@app.get("/queue")
+async def get_queue():
+    return queue_snapshot()
+
+
+@app.get("/queue/stream")
+async def stream_queue(request: Request):
+    """One SSE stream for the whole queue, so the UI needs no per-task stream."""
     async def event_generator():
         while True:
             if await request.is_disconnected():
                 break
-
-            data = progress_data.get(task_id)
-            if not data:
-                yield {"event": "error", "data": json.dumps({"message": "Task not found"})}
-                break
-
-            # `filename`/`files` are server paths; never leak them to the client.
-            payload = {k: v for k, v in data.items() if k not in ("filename", "files")}
-            yield {"data": json.dumps(payload)}
-
-            if data["status"] in ("completed", "error", "cancelled"):
-                break
-
+            yield {"data": json.dumps(queue_snapshot())}
             await asyncio.sleep(1)
 
     return EventSourceResponse(event_generator())
 
 
-@app.get("/download/{task_id}")
-async def download_file(task_id: str):
-    data = progress_data.get(task_id)
-    if not data or data["status"] != "completed":
-        raise HTTPException(status_code=404, detail="File not ready or task failed")
-
-    file_path = data["filename"]
-    if not os.path.exists(file_path):
-        raise HTTPException(status_code=404, detail="File not found on server")
-
-    title = sanitize(data.get("title", "audio"))
-    if data.get("kind") == "playlist":
-        return FileResponse(file_path, media_type="application/zip", filename=f"{title}.zip")
-
-    # FileResponse supports Range requests, so downloads stay resumable.
-    return FileResponse(file_path, media_type="audio/mpeg", filename=f"{title}.mp3")
+def completed_task(item_id: str) -> dict:
+    """The finished progress entry behind a queue item, or 404."""
+    item = queue_items.get(item_id)
+    if not item or not item.get("task_id"):
+        raise HTTPException(status_code=404, detail="Item not found")
+    task = progress_data.get(item["task_id"])
+    if not task or task.get("status") != "completed":
+        raise HTTPException(status_code=404, detail="Files not ready")
+    return task
 
 
-@app.get("/download/{task_id}/{index}")
-async def download_track(task_id: str, index: int):
-    """Fetch a single track out of a finished album."""
-    data = progress_data.get(task_id)
-    if not data or data["status"] != "completed":
-        raise HTTPException(status_code=404, detail="File not ready or task failed")
+@app.get("/queue/{item_id}/files")
+async def list_queue_files(item_id: str):
+    """What the browser should write, and where.
 
-    files = data.get("files") or []
-    if not 1 <= index <= len(files):
+    Kept out of `queue_view` on purpose: the SSE stream serialises the whole
+    queue once a second, and inlining a hundred filenames per item would bloat
+    every tick. The frontend fetches this once, when an item completes.
+    """
+    task = completed_task(item_id)
+    files = [f for f in task.get("files", []) if os.path.exists(f)]
+    return {
+        "folder": task.get("folder"),
+        "files": [
+            {"index": i, "name": os.path.basename(path), "size": os.path.getsize(path)}
+            for i, path in enumerate(files)
+        ],
+    }
+
+
+@app.get("/queue/{item_id}/files/{index}")
+async def download_queue_file(item_id: str, index: int):
+    task = completed_task(item_id)
+    files = task.get("files", [])
+    if index < 0 or index >= len(files):
         raise HTTPException(status_code=404, detail="Track not found")
 
-    path = files[index - 1]
+    path = files[index]
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="File not found on server")
 
+    # FileResponse supports Range requests, so downloads stay resumable.
     return FileResponse(path, media_type="audio/mpeg", filename=os.path.basename(path))
+
+
+async def queue_worker():
+    """Process queued URLs one at a time, forever.
+
+    Serial by design: yt-dlp plus ffmpeg already saturate the CPU budget the
+    container is given, and running albums concurrently would only make each
+    one slower.
+    """
+    while True:
+        item = next((i for i in queue_items.values() if i["status"] == "queued"), None)
+        if not item:
+            queue_wakeup.clear()
+            # Woken by /queue, with a timeout so a lost signal cannot wedge it.
+            try:
+                await asyncio.wait_for(queue_wakeup.wait(), timeout=30)
+            except asyncio.TimeoutError:
+                pass
+            continue
+
+        item_id = item["id"]
+        task_id = str(uuid.uuid4())
+        item["status"] = "processing"
+        item["task_id"] = task_id
+        set_progress(task_id, status="starting", progress="0")
+
+        try:
+            await run_yt_dlp(task_id, item["url"], item["quality"])
+        except Exception as e:
+            set_progress(task_id, status="error", message=str(e))
+
+        # The item may have been removed mid-download. run_yt_dlp has finished
+        # reacting to the cancellation by now, so its leftovers are ours to drop.
+        current = queue_items.get(item_id)
+        if not current or current.get("task_id") != task_id:
+            shutil.rmtree(task_dir(task_id), ignore_errors=True)
+            progress_data.pop(task_id, None)
+            continue
+
+        task = progress_data.get(task_id, {})
+        status = task.get("status")
+        if status == "completed":
+            current["status"] = "completed"
+            current["title"] = task.get("title") or current["title"]
+            current["message"] = None
+        elif status == "cancelled":
+            current["status"] = "cancelled"
+            current["message"] = task.get("message") or "Cancelled"
+        else:
+            current["status"] = "error"
+            current["message"] = task.get("message") or "Extraction failed"
 
 
 # --- Cleanup ----------------------------------------------------------------
@@ -634,6 +693,10 @@ async def cleanup_old_files():
                     if os.path.getmtime(path) >= cutoff:
                         continue
                     if name in active_processes:
+                        continue
+                    # A queue item still offering this download must not have
+                    # the file pulled out from under it.
+                    if any(i.get("task_id") == name for i in queue_items.values()):
                         continue
                     # One directory per task, so the task id is the entry name.
                     if os.path.isdir(path):
@@ -652,6 +715,7 @@ async def cleanup_old_files():
 @app.on_event("startup")
 async def startup_event():
     asyncio.create_task(cleanup_old_files())
+    asyncio.create_task(queue_worker())
 
 
 # Serve the built frontend in production, when the directory exists.

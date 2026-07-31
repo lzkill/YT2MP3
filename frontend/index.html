@@ -33,81 +33,46 @@
         </header>
 
         <main>
-            <div class="converter-card">
-                <div class="input-group">
-                    <label for="video-url">YouTube / YouTube Music URL</label>
-                    <input type="text" id="video-url" placeholder="Video, playlist or album URL"
+            <div class="converter-card queue-card">
+                <div class="queue-header">
+                    <div>
+                        <h2>Download queue</h2>
+                        <p id="queue-subtitle">Add URLs — each one is extracted and saved automatically.</p>
+                    </div>
+                    <span id="queue-counter" class="badge hidden"></span>
+                </div>
+
+                <div class="queue-input">
+                    <input type="text" id="queue-url" placeholder="Paste a video, playlist or album URL"
                         autocomplete="off">
+                    <button id="queue-add-btn" class="queue-add-btn">Add</button>
                 </div>
 
-                <div id="video-preview" class="preview-card hidden">
-                    <img id="preview-thumb" src="" alt="Thumbnail">
-                    <div class="preview-info">
-                        <h3 id="preview-title"></h3>
-                        <p id="preview-uploader"></p>
-                        <span id="preview-badge" class="badge hidden"></span>
-                    </div>
+                <div class="queue-quality">
+                    <label for="quality">Audio quality</label>
+                    <select id="quality">
+                        <option value="320">320 kbps (Extreme High)</option>
+                        <option value="256">256 kbps (High)</option>
+                        <option value="192" selected>192 kbps (Standard)</option>
+                        <option value="128">128 kbps (Mobile)</option>
+                    </select>
                 </div>
 
-                <div id="mode-group" class="input-group hidden">
-                    <label>What to download</label>
-                    <div class="mode-options">
-                        <label class="mode-option">
-                            <input type="radio" name="mode" value="playlist" checked>
-                            <span>Full playlist / album</span>
-                        </label>
-                        <label class="mode-option" id="mode-single-label">
-                            <input type="radio" name="mode" value="single">
-                            <span>Just this track</span>
-                        </label>
-                    </div>
+                <div class="queue-dest">
+                    <span class="queue-dest-label">Destination</span>
+                    <span id="dest-name" class="queue-dest-name">No folder chosen</span>
+                    <button id="dest-btn" class="queue-dest-btn">Choose folder</button>
                 </div>
 
-                <div id="track-list" class="track-list hidden">
-                    <p id="track-list-title" class="track-list-title">Tracks</p>
-                    <ul id="track-list-items"></ul>
+                <div id="dest-unsupported" class="notice-box hidden">
+                    Saving straight to a folder needs Chrome or Edge — this browser has no
+                    File System Access API.
                 </div>
 
-                <div class="settings-group">
-                    <div class="input-group">
-                        <label for="quality">Audio Quality</label>
-                        <select id="quality">
-                            <option value="320">320 kbps (Extreme High)</option>
-                            <option value="256">256 kbps (High)</option>
-                            <option value="192" selected>192 kbps (Standard)</option>
-                            <option value="128">128 kbps (Mobile)</option>
-                        </select>
-                    </div>
-                </div>
+                <div id="queue-error" class="error-box hidden"></div>
 
-                <button id="extract-btn" class="primary-btn">
-                    <span id="extract-btn-label">Extract Audio</span>
-                    <div class="btn-glow"></div>
-                </button>
-
-                <div id="progress-container" class="hidden">
-                    <div class="progress-info">
-                        <span id="progress-status">Initializing...</span>
-                        <span id="progress-percentage">0%</span>
-                    </div>
-                    <div class="progress-bar-bg">
-                        <div id="progress-bar-fill"></div>
-                    </div>
-                    <p id="progress-track" class="progress-track hidden"></p>
-                    <div id="progress-metrics" class="metrics">
-                        <span id="progress-speed"></span>
-                        <span id="progress-eta"></span>
-                    </div>
-                    <button id="cancel-btn" class="secondary-btn">Cancel</button>
-                </div>
-
-                <div id="result-container" class="hidden">
-                    <p id="result-title"></p>
-                    <p id="result-summary" class="result-summary hidden"></p>
-                    <a id="download-link" class="download-btn">Download MP3</a>
-                </div>
-
-                <div id="error-message" class="error-box hidden"></div>
+                <ul id="queue-items" class="queue-list"></ul>
+                <p id="queue-empty" class="queue-empty">The queue is empty.</p>
             </div>
         </main>
 

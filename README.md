@@ -5,14 +5,14 @@ Uma aplicação web moderna e elegante para extrair áudio de alta fidelidade do
 ## 🚀 Funcionalidades
 
 - **Vídeos, Playlists e Álbuns**: Cole a URL de um vídeo, de uma playlist do YouTube ou de um álbum do YouTube Music.
-- **Escolha do Escopo**: URLs de vídeo dentro de uma playlist (`watch?v=...&list=...`) perguntam se você quer só a faixa ou a lista inteira.
+- **Fila de Downloads**: Adicione quantas URLs quiser; elas são extraídas uma a uma, automaticamente, sem intervenção.
+- **Pasta de Destino**: Escolha uma pasta local e os MP3s são gravados direto nela, sem ZIP e sem descompactar.
 - **Metadados e Capa**: Título, artista, álbum, número da faixa e capa embutidos em cada MP3.
-- **Progresso por Faixa**: A lista mostra o status de cada faixa individualmente, além do progresso global, via SSE.
-- **Download em ZIP ou Avulso**: Baixe o álbum inteiro em um ZIP ou faixas específicas separadamente.
+- **Progresso na Fila**: Cada URL mostra seu próprio status e progresso, via SSE.
 - **Tolerância a Falhas**: Uma faixa indisponível não interrompe o restante do álbum.
 - **Extração de Alta Qualidade**: Escolha entre 128kbps, 192kbps, 256kbps e 320kbps.
 - **Downloads Retomáveis**: Suporte a interrupção e retomada de downloads (HTTP Range).
-- **Cancelamento Ativo**: Botão para interromper a extração/conversão em tempo real.
+- **Remoção da Fila**: Tirar uma URL da fila cancela a extração dela sem afetar as demais.
 - **Limites de Container**: Restrição de uso de CPU e Memória definida no Docker Compose.
 - **Interface Premium**: Design dark mode, responsivo e com micro-animações.
 - **Limpeza Automática**: Arquivos temporários são deletados após 1 hora para garantir a limpeza do servidor sem quebrar downloads em andamento.
@@ -30,14 +30,26 @@ Cole qualquer um destes formatos:
 | Álbum (YT Music) | `music.youtube.com/playlist?list=OLAK5uy_...` |
 | Vídeo dentro de playlist | `youtube.com/watch?v=VIDEO_ID&list=PLAYLIST_ID` |
 
-A aplicação identifica o tipo automaticamente e mostra um preview com a contagem de faixas antes de começar. Playlists acima de `MAX_PLAYLIST_ITEMS` são cortadas, e a interface avisa quantas faixas serão baixadas.
+A aplicação identifica o tipo automaticamente. Playlists acima de `MAX_PLAYLIST_ITEMS` são cortadas, e a interface avisa quantas faixas serão baixadas.
 
-Ao final, um álbum gera um ZIP com todas as faixas nomeadas como `01 - Título.mp3`, além de links individuais por faixa.
+Ao final, um álbum é gravado na pasta de destino dentro de uma subpasta própria, com
+as faixas nomeadas como `01 - Título.mp3`. Um vídeo avulso vai solto na raiz do destino.
 
-### Nome do arquivo ZIP
+### Pasta de destino
 
-Quando é possível identificar o artista, o ZIP recebe o nome `Artista - Álbum.zip`
-(ex.: `Daft Punk - Discovery.zip`). O artista é deduzido do canal das faixas, e só
+O botão **Destination** abre o seletor de pastas do sistema (File System Access API,
+disponível em Chrome e Edge — Firefox e Safari ainda não a implementam). A escolha é
+lembrada entre recargas; quando o navegador expira a permissão, a pasta continua
+visível com um botão **Reconnect** de um clique.
+
+Cada item termina gravado direto na pasta escolhida, sem ZIP. Enquanto não houver
+pasta escolhida a fila continua processando normalmente — os arquivos aguardam no
+servidor e são gravados assim que você escolher o destino.
+
+### Nome da pasta do álbum
+
+Quando é possível identificar o artista, a pasta recebe o nome `Artista - Álbum`
+(ex.: `Daft Punk - Discovery`). O artista é deduzido do canal das faixas, e só
 é usado quando a lista é realmente um lançamento — álbuns do YouTube Music
 (`OLAK5uy_...`) ou faixas vindas de canais automáticos `- Topic`. Uma playlist
 montada por um usuário mantém apenas o próprio título, já que ali o canal que
@@ -104,12 +116,12 @@ atrapalhar a organização em players de música.
 
 | Método | Rota | Descrição |
 |--------|------|-----------|
-| POST | `/metadata` | Inspeciona a URL e retorna `kind: "single"` ou `kind: "playlist"` com a lista de faixas |
-| POST | `/extract` | Inicia a extração. Corpo: `{ url, quality, mode }` onde `mode` é `single` ou `playlist` |
-| GET | `/progress/{task_id}` | Stream SSE com progresso global e por faixa |
-| GET | `/download/{task_id}` | Baixa o MP3 (single) ou o ZIP do álbum (playlist) |
-| GET | `/download/{task_id}/{index}` | Baixa uma faixa específica do álbum |
-| POST | `/cancel/{task_id}` | Cancela a extração em andamento |
+| POST | `/queue` | Adiciona uma URL à fila. Corpo: `{ url, quality }` |
+| GET | `/queue` | Snapshot da fila inteira, com status e progresso de cada item |
+| GET | `/queue/stream` | Stream SSE com a fila inteira, atualizada a cada segundo |
+| DELETE | `/queue/{item_id}` | Remove o item da fila, cancelando a extração se estiver em andamento |
+| GET | `/queue/{item_id}/files` | Lista o que gravar: `{ folder, files: [{ index, name, size }] }` — `folder` é `null` para vídeo avulso |
+| GET | `/queue/{item_id}/files/{index}` | Baixa uma faixa específica (`audio/mpeg`, com suporte a HTTP Range) |
 
 ## ⚖️ Licença
 
